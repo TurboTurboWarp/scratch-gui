@@ -188,6 +188,9 @@ class Session {
             js_pen_lines: (pointer, n) => renderer.penLines(this.core.f32, pointer, n),
             js_pen_clear: () => renderer.penClear(),
             js_pen_stamps: (pointer, n) => renderer.penStamps(this.core.f32, pointer >>> 2, n),
+            // 同じ線を重ね続ける作品で、絵が変わらなくなったら描くのをやめる (古い ttw には無い)
+            js_pen_again: k => (renderer.penAgain ? renderer.penAgain(k) : 0),
+            js_pen_settle: () => renderer.penSettle(),
             js_bubble: (id, think, pointer, length, right, size) => {
                 const dimensions = renderer.bubble(id, this.core.text(pointer, length), think, right);
                 new Float64Array(this.core.memory.buffer, size >>> 0, 2).set(dimensions);
