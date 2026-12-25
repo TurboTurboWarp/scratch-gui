@@ -832,7 +832,8 @@ class Bridge {
         const {renderer} = this.vm;
         const {canvas} = this.screen;
         this._resizeCanvas();
-        this.session.draw(this.progress);
+        if (renderer._snapshotCallbacks.length) this.screen.invalidate();
+        if (this.session.draw(this.progress) === false) return;
         if (renderer._snapshotCallbacks.length) {
             const snapshot = canvas.toDataURL();
             const callbacks = renderer._snapshotCallbacks;
@@ -853,6 +854,7 @@ class Bridge {
         context.fillRect(0, 0, size, size);
         context.imageSmoothingEnabled = false;
         // The canvas is only guaranteed to have contents right after drawing
+        this.screen.invalidate();
         this._drawSession();
         const left = Math.round((x / rect.clientWidth) * width) - radius;
         const top = Math.round((y / rect.clientHeight) * height) - radius;
@@ -877,6 +879,7 @@ class Bridge {
             this.mirror = document.createElement('canvas').getContext('2d', {alpha: false});
         }
         const stream = this.mirror.canvas.captureStream();
+        if (this.screen) this.screen.invalidate();
         this.vm.renderer.dirty = true;
         this.vm.renderer.draw();
         const [track] = stream.getVideoTracks();

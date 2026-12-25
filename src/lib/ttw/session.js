@@ -81,6 +81,13 @@ class Screen {
         this.renderer.bubbles.clear();
         this.renderer.skins = skins;
         this.renderer.exact = exact;
+        // ttw from before drawing was skipped when nothing changed doesn't have this
+        if (this.renderer.prepare) this.renderer.prepare();
+    }
+
+    /** The next draw() will do something even if nothing changed. The canvas can only be read right after drawing. */
+    invalidate () {
+        if (this.renderer.invalidate) this.renderer.invalidate();
     }
 
     /**
@@ -268,6 +275,7 @@ class Session {
     /**
      * @param {number|null} progress null to draw the current state. Otherwise, progress from the state in the last
      * beginFrame() to the current state in [0-1].
+     * @returns {boolean} False if nothing was drawn as nothing changed since the last time
      */
     draw (progress) {
         // The size of the pen layer depends on the size of the canvas
@@ -275,7 +283,7 @@ class Session {
         this.screen.setPenQuality(this.core.info.hq, canvas.width / width);
         this.rt.pen_resize(renderer.penW, renderer.penH);
         const pointer = progress === null ? this.rt.draw_list() : this.rt.draw_list_at(progress);
-        this.screen.renderer.draw(this.core.f32, pointer, this.rt.draw_count());
+        return renderer.draw(this.core.f32, pointer, this.rt.draw_count());
     }
 
     setPaused (paused) {
