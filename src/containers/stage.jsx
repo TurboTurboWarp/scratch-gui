@@ -193,6 +193,13 @@ class Stage extends React.Component {
         const {x, y} = getEventXY(e);
         // Set editing target from cursor position, if clicking on a sprite.
         const mousePosition = [x - this.rect.left, y - this.rect.top];
+        const {ttw} = this.props.vm;
+        if (ttw && ttw.active) {
+            const [scratchX, scratchY] = this.getScratchCoords(mousePosition[0], mousePosition[1]);
+            const id = ttw.pickTargetId(scratchX, -scratchY);
+            if (id !== null) this.props.vm.setEditingTarget(id);
+            return;
+        }
         const drawableId = this.renderer.pick(mousePosition[0], mousePosition[1]);
         if (drawableId === -1) return;
         const targetId = this.props.vm.getTargetIdForDrawableId(drawableId);
@@ -376,6 +383,11 @@ class Stage extends React.Component {
     }
     onStartDrag (x, y) {
         if (this.state.dragId) return;
+        const {ttw} = this.props.vm;
+        if (ttw && ttw.active && !(this.props.useEditorDragStyle && ttw.prepareDrag())) {
+            // ttw handles draggable sprites on its own
+            return;
+        }
         const drawableId = this.renderer.pick(x, y);
         if (drawableId === -1) return;
         const targetId = this.props.vm.getTargetIdForDrawableId(drawableId);

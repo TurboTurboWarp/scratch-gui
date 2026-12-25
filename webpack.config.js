@@ -81,7 +81,8 @@ const base = {
     },
     snapshot: {
         unmanagedPaths: [
-            /[\\/]node_modules[\\/](@turbowarp[\\/])?scratch-/
+            /[\\/]node_modules[\\/](@turbowarp[\\/])?scratch-/,
+            /[\\/]node_modules[\\/]ttw[\\/]/
         ]
     },
     module: {
@@ -199,7 +200,7 @@ module.exports = [
                     type: 'asset/source'
                 },
                 {
-                    test: /\.(svg|png|wav|mp3|gif|jpg|woff2|hex)$/,
+                    test: /\.(svg|png|wav|mp3|gif|jpg|woff2|hex|wasm)$/,
                     type: 'asset',
                     parser: {
                         dataUrlCondition: {

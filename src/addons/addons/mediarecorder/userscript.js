@@ -279,7 +279,7 @@ export default async ({ addon, console, msg }) => {
       isWaitingForFlag = false;
       waitingForFlagFunc = abortController = null;
       const stream = new MediaStream();
-      const videoStream = vm.runtime.renderer.canvas.captureStream();
+      const videoStream = vm.ttw ? vm.ttw.captureStream() : vm.runtime.renderer.canvas.captureStream();
       stream.addTrack(videoStream.getVideoTracks()[0]);
 
       const ctx = new AudioContext();
