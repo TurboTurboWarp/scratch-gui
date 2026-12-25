@@ -103,6 +103,8 @@ class Bridge {
         /** True while we are doing things that should not be considered an edit */
         this.updating = false;
         this.paused = false;
+        /** When interpolating, progress in the current frame from 0 to 1. */
+        this.progress = null;
         this.errors = 0;
         this.screen = null;
         this.mirror = null;
@@ -126,6 +128,7 @@ class Bridge {
         replace(runtime, 'greenFlag', () => this.greenFlag());
         replace(runtime, 'stopAll', () => this.stopAll());
         replace(runtime, '_step', () => this.step());
+        replace(runtime, '_renderInterpolatedPositions', () => this._drawInterpolated());
         replace(runtime, 'startHats', (...args) => (
             // ttw starts its own hats
             this.session ? [] : this.original.startHats(...args)
@@ -175,8 +178,7 @@ class Bridge {
             'PROJECT_CHANGED',
             'RUNTIME_OPTIONS_CHANGED',
             'COMPILER_OPTIONS_CHANGED',
-            'FRAMERATE_CHANGED',
-            'INTERPOLATION_CHANGED'
+            'FRAMERATE_CHANGED'
         ]) {
             runtime.on(event, changed);
         }
@@ -229,8 +231,6 @@ class Bridge {
         const {runtime, vm} = this;
         return Boolean(vm.renderer) &&
             runtime.compilerOptions.enabled &&
-            !runtime.interpolationEnabled &&
-            !vm.renderer.useHighQualityRender &&
             Array.from(vm.extensionManager._loadedExtensions.keys()).every(id => HARMLESS_EXTENSIONS.has(id));
     }
 
@@ -340,7 +340,7 @@ class Bridge {
             .then(session => {
                 if (token !== this.token) return;
                 this.prepared = session;
-                if (!session.options.guard) session.rehearse();
+                session.rehearse();
             })
             .catch(e => {
                 if (token === this.token) this._block(e);
@@ -444,6 +444,7 @@ class Bridge {
         } else {
             const pen = this._findPenSkin();
             if (pen) {
+                screen.setPenQuality(this.vm.renderer.useHighQualityRender, pen.renderQuality);
                 screen.renderer.penWrite(this._readPenSkin(pen));
                 session.rt.pen_touched();
             } else {
@@ -454,6 +455,9 @@ class Bridge {
         this.session = session;
         this.errors = 0;
         screen.use(session.skins, session.exact);
+        this._resizeCanvas();
+        screen.setPenQuality(session.core.info.hq, screen.canvas.width / screen.width);
+        session.rt.pen_resize(screen.renderer.penW, screen.renderer.penH);
         this._attachVariables(session);
         session.setPaused(this.paused);
 
@@ -480,7 +484,7 @@ class Bridge {
             this.pull();
             const rows = readState(session.core, true);
             const bubbles = rows.map(row => session.core.text(session.rt.bubble_text(row.ptr)));
-            this._writePenSkin(this.screen.readPen());
+            this._writePenSkin();
             this._detachVariables(session);
             this.session = null;
             this.dirty = true;
@@ -507,6 +511,8 @@ class Bridge {
             });
             layers.sort((a, b) => a[0] - b[0]);
             for (const [, target] of layers) target.goToFront();
+            // Everything has already moved, so there's nothing to interpolate in the current frame
+            for (const target of runtime.targets) target.interpolationData = null;
         } finally {
             this.updating = false;
         }
@@ -582,6 +588,7 @@ class Bridge {
         runtime.threads = runtime.threads.filter(thread => !thread.isKilled);
         runtime.updateThreadMap();
         runtime.emit('BEFORE_EXECUTE');
+        if (runtime.interpolationEnabled) session.beginFrame();
 
         let running = 0;
         if (!this.paused) {
@@ -619,7 +626,9 @@ class Bridge {
         runtime._updateGlows();
         runtime._emitProjectRunStatus(running);
 
-        if (!document.hidden) this.vm.renderer.draw();
+        // When interpolating, _drawInterpolated() is called by requestAnimationFrame
+        if (!document.hidden && !runtime.frameLoop._interpolationAnimation) this.vm.renderer.draw();
+        if (runtime.interpolationEnabled) runtime._lastStepTime = Date.now();
 
         if (runtime._refreshTargets) {
             runtime.emit('TARGETS_UPDATE', false);
@@ -799,14 +808,31 @@ class Bridge {
 
     // ---- Rendering ----
 
-    _drawSession () {
+    _drawInterpolated () {
+        if (!this.session) {
+            this.original._renderInterpolatedPositions();
+            return;
+        }
+        const {_lastStepTime, currentStepTime} = this.runtime;
+        this.progress = Math.min(1, Math.max(0, (Date.now() - _lastStepTime) / currentStepTime)) || 0;
+        this.vm.renderer.draw();
+        this.progress = null;
+    }
+
+    _resizeCanvas () {
         const {renderer} = this.vm;
         const {canvas} = this.screen;
         if (canvas.width !== renderer.canvas.width || canvas.height !== renderer.canvas.height) {
             canvas.width = renderer.canvas.width;
             canvas.height = renderer.canvas.height;
         }
-        this.session.draw();
+    }
+
+    _drawSession () {
+        const {renderer} = this.vm;
+        const {canvas} = this.screen;
+        this._resizeCanvas();
+        this.session.draw(this.progress);
         if (renderer._snapshotCallbacks.length) {
             const snapshot = canvas.toDataURL();
             const callbacks = renderer._snapshotCallbacks;
@@ -880,7 +906,7 @@ class Bridge {
 
     _readPenSkin (skin) {
         const {renderer} = this.vm;
-        const {width, height} = this.screen;
+        const [width, height] = skin._size;
         const gl = renderer.gl;
         renderer._doExitDrawRegion();
         const pixels = new Uint8Array(width * height * 4);
@@ -890,10 +916,11 @@ class Bridge {
         return pixels;
     }
 
-    _writePenSkin (pixels) {
+    _writePenSkin () {
+        const {screen} = this;
         let skin = this._findPenSkin();
         if (!skin) {
-            if (!pixels.some(i => i !== 0)) return;
+            if (!screen.readPen().some(i => i !== 0)) return;
             // The pen extension will create the skin when clearing
             const clear = this.runtime.getOpcodeFunction('pen_clear');
             if (!clear) return;
@@ -901,9 +928,11 @@ class Bridge {
             skin = this._findPenSkin();
         }
         const {renderer} = this.vm;
-        const {width, height} = this.screen;
+        const [width, height] = skin._size;
+        screen.setPenQuality(renderer.useHighQualityRender, skin.renderQuality);
         // If the stage was just resized, there's nowhere to put this
-        if (skin._size[0] !== width || skin._size[1] !== height) return;
+        if (screen.renderer.penW !== width || screen.renderer.penH !== height) return;
+        const pixels = screen.readPen();
         const gl = renderer.gl;
         renderer._doExitDrawRegion();
         gl.bindTexture(gl.TEXTURE_2D, skin._texture);

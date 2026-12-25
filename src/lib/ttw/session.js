@@ -83,8 +83,18 @@ class Screen {
         this.renderer.exact = exact;
     }
 
+    /**
+     * @param {boolean} highQuality True if the project uses high quality pen
+     * @param {number} scale Size of the pen layer relative to the stage. Only used by high quality pen.
+     */
+    setPenQuality (highQuality, scale) {
+        const quality = highQuality ? scale : 0;
+        if (this.renderer.hq !== quality) this.renderer.setPen(quality);
+    }
+
     readPen () {
-        const pixels = new Uint8Array(this.width * this.height * 4);
+        const {penW, penH} = this.renderer;
+        const pixels = new Uint8Array(penW * penH * 4);
         this.renderer.penRead(pixels, 0);
         return pixels;
     }
@@ -250,8 +260,21 @@ class Session {
         return true;
     }
 
-    draw () {
-        const pointer = this.rt.draw_list();
+    /** Remember what everything looks like for interpolation. Call before step(). */
+    beginFrame () {
+        this.rt.begin_frame();
+    }
+
+    /**
+     * @param {number|null} progress null to draw the current state. Otherwise, progress from the state in the last
+     * beginFrame() to the current state in [0-1].
+     */
+    draw (progress) {
+        // The size of the pen layer depends on the size of the canvas
+        const {canvas, width, renderer} = this.screen;
+        this.screen.setPenQuality(this.core.info.hq, canvas.width / width);
+        this.rt.pen_resize(renderer.penW, renderer.penH);
+        const pointer = progress === null ? this.rt.draw_list() : this.rt.draw_list_at(progress);
         this.screen.renderer.draw(this.core.f32, pointer, this.rt.draw_count());
     }
 
