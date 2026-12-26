@@ -36,6 +36,29 @@ const warmUpEngine = () => getModule()
     .catch(() => {});
 
 /**
+ * Do something in small steps while the browser is idle.
+ * @param {() => boolean} step Returns false when done
+ * @returns {() => void} Function to cancel
+ */
+const whenIdle = step => {
+    // Safari doesn't have requestIdleCallback
+    const isSupported = typeof requestIdleCallback === 'function';
+    let id = null;
+    const run = deadline => {
+        const end = performance.now() + (isSupported ? deadline.timeRemaining() - 4 : 4);
+        do {
+            if (!step()) return;
+        } while (performance.now() < end);
+        schedule();
+    };
+    const schedule = () => {
+        id = isSupported ? requestIdleCallback(run) : setTimeout(run, 16);
+    };
+    schedule();
+    return () => (isSupported ? cancelIdleCallback(id) : clearTimeout(id));
+};
+
+/**
  * The parts that are expensive to create and can be reused between sessions: WebGL context, pen layer, costumes.
  */
 class Screen {
@@ -161,9 +184,28 @@ class Session {
         return this.core.rt;
     }
 
-    /** Run the project in a background worker to get the browser to optimize the generated code. */
-    rehearse () {
-        rehearse(this.core, this.json, this.skins, 1500);
+    /**
+     * Run the project in a background worker to get the browser to optimize the generated code, and get the shapes of
+     * costumes ready for collision detection. Continues to be useful after the green flag is clicked.
+     * @param {number} time Maximum time in milliseconds
+     */
+    rehearse (time) {
+        const rehearsal = rehearse(this.core, this.json, this.skins, time);
+        const {renderer} = this.screen;
+        // Reading an image back from the GPU is slow, so only do that when there's nothing else to do
+        const outlines = renderer.outlines && this.rt.looks &&
+            renderer.outlines(JSON.parse(this.core.text(this.rt.looks())), this.skins);
+        const cancelOutlines = outlines ? whenIdle(() => !outlines.next().done) : () => {};
+        this.stopRehearsing = () => {
+            // Old versions of ttw can't be stopped
+            if (rehearsal.stop) rehearsal.stop();
+            cancelOutlines();
+        };
+    }
+
+    /** Call when this will never be started. */
+    stopRehearsing () {
+        // Replaced by rehearse()
     }
 
     _host () {

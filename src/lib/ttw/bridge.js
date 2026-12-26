@@ -13,6 +13,7 @@ import {Session, Screen, warmUpEngine} from './session';
  *    scratch-vm (variables, sprite position, ...) are kept up to date so the editor continues to work.
  *  - "session" is null: scratch-vm and scratch-render do everything like usual. This is the case before the green flag,
  *    after the project is edited while not running, and in projects that use something ttw doesn't support.
+ *    Meanwhile the next session is compiled and optimized in the background so that the green flag can use it right away.
  * release() goes from the first to the second without visible changes.
  */
 
@@ -23,6 +24,13 @@ const HARMLESS_EXTENSIONS = new Set(['pen', 'music', 'tw', 'text2speech', 'trans
 
 /** Give up on a session after this many consecutive frames with errors */
 const MAX_ERRORS = 30;
+
+/** Wait for this many milliseconds without edits before compiling in the background. */
+const PREPARE_DELAY = 1000;
+
+/** How long to rehearse, in milliseconds. After an edit is shorter as it happens a lot more often. */
+const REHEARSE_LOADED = 1500;
+const REHEARSE_EDITED = 500;
 
 /**
  * @param {object} options Same format as runtime._generateAllProjectOptions()
@@ -92,6 +100,10 @@ class Bridge {
         this.session = null;
         /** A compiled project that has not been started yet, if any. */
         this.prepared = null;
+        /** Timer for compiling in the background after an edit */
+        this.prepareTimer = null;
+        /** How long the last prepare() took, in milliseconds */
+        this.prepareTime = 0;
         /** Incremented to cancel asynchronous operations */
         this.token = 0;
         /** True when waiting for the project to compile after the green flag was clicked */
@@ -100,6 +112,8 @@ class Bridge {
         this.dirty = false;
         /** True if this project does not work in ttw. Cleared when the project changes. */
         this.blocked = false;
+        /** The last reason why a project did not work in ttw */
+        this.blockMessage = '';
         /** True while we are doing things that should not be considered an edit */
         this.updating = false;
         this.paused = false;
@@ -166,13 +180,14 @@ class Bridge {
             // Costumes, monitors, etc. are finalized after this event
             const token = ++this.token;
             setTimeout(() => {
-                if (token === this.token) this.prepare();
+                if (token === this.token) this.prepare(REHEARSE_LOADED);
             });
         });
         const changed = () => {
             if (this.updating) return;
             this.dirty = true;
             this.blocked = false;
+            this._prepareSoon();
         };
         for (const event of [
             'PROJECT_CHANGED',
@@ -190,6 +205,7 @@ class Bridge {
             // scratch-vm ran a script, so what we compiled earlier has outdated values
             if (!this.session) this.dirty = true;
         });
+        runtime.on('PROJECT_RUN_STOP', () => this._prepareSoon());
         // Events from the pause addon
         runtime.on('RUNTIME_PAUSED', () => this._setPaused(true));
         runtime.on('RUNTIME_UNPAUSED', () => this._setPaused(false));
@@ -221,6 +237,7 @@ class Bridge {
         );
         renderer.on('UseHighQualityRenderChanged', () => {
             this.dirty = true;
+            this._prepareSoon();
         });
     }
 
@@ -249,7 +266,7 @@ class Bridge {
                 if (this.screen !== screen) return;
                 log.error('ttw: lost WebGL context');
                 this.release();
-                this.prepared = null;
+                this._discardPrepared();
                 this.vm.renderer.removeOverlay(screen.canvas);
                 this.screen = null;
             });
@@ -332,25 +349,58 @@ class Bridge {
 
     /**
      * Compile the project ahead of time so that it can start immediately.
+     * @param {number} rehearseTime How long to run it in the background, in milliseconds.
      */
-    prepare () {
-        if (this.session || this.blocked || !this.isSupportedEnvironment()) return;
+    prepare (rehearseTime) {
+        clearTimeout(this.prepareTimer);
+        if (this.session || this.pending || this.blocked || !this.isSupportedEnvironment()) return;
+        this._discardPrepared();
         const token = ++this.token;
+        const start = performance.now();
         this._compile()
             .then(session => {
+                this.prepareTime = performance.now() - start;
                 if (token !== this.token) return;
                 this.prepared = session;
-                session.rehearse();
+                // Nothing else is using the screen, so do the slow parts of setting it up now
+                session.screen.use(session.skins, session.exact);
+                session.rehearse(rehearseTime);
             })
             .catch(e => {
                 if (token === this.token) this._block(e);
             });
     }
 
-    _block (error) {
-        log.warn(`ttw: using scratch-vm for this project: ${error && error.message}`);
-        this.blocked = true;
+    /**
+     * The project was changed while it's not running. Once the user takes a break, get ready for the green flag.
+     */
+    _prepareSoon () {
+        // Whatever was compiled before this is outdated
+        this._discardPrepared();
+        clearTimeout(this.prepareTimer);
+        // While running, the values of variables keep changing. release() will bring us back here.
+        if (this.session) return;
+        // Don't get in the way of editing large projects
+        const delay = Math.max(PREPARE_DELAY, this.prepareTime * 10);
+        this.prepareTimer = setTimeout(() => {
+            // PROJECT_RUN_STOP will bring us back here
+            const isRunning = this.runtime.threads.some(thread => !thread.updateMonitor);
+            if (this.dirty && !isRunning) this.prepare(REHEARSE_EDITED);
+        }, delay);
+    }
+
+    _discardPrepared () {
+        if (this.prepared) this.prepared.stopRehearsing();
         this.prepared = null;
+    }
+
+    _block (error) {
+        const message = `ttw: using scratch-vm for this project: ${error && error.message}`;
+        // We try again after every edit, but there's no need to keep repeating the same thing
+        if (message !== this.blockMessage) log.warn(message);
+        this.blockMessage = message;
+        this.blocked = true;
+        this._discardPrepared();
     }
 
     _canUsePrepared () {
@@ -384,7 +434,7 @@ class Bridge {
             return;
         }
 
-        this.prepared = null;
+        this._discardPrepared();
         // This must happen before compiling so that the clones are gone
         this._stopScripts();
         this.pull();
@@ -518,6 +568,7 @@ class Bridge {
         }
         vm.renderer.dirty = true;
         vm.renderer.draw();
+        this._prepareSoon();
     }
 
     _recreateClone (session, original, row) {
@@ -541,8 +592,10 @@ class Bridge {
     discard () {
         this.token++;
         this.pending = false;
-        this.prepared = null;
+        clearTimeout(this.prepareTimer);
+        this._discardPrepared();
         this.blocked = false;
+        this.blockMessage = '';
         if (!this.session) return;
         const session = this.session;
         this.session = null;
