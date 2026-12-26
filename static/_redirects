@@ -1,0 +1,17 @@
+# Cloudflare Pages routing, to have the same URLs as turbowarp.org.
+# https://developers.cloudflare.com/pages/configuration/redirects/
+#
+# /123 is not listed as Pages already sends index.html for any path that does not exist (as long as there is no
+# 404.html), and /editor, /addons, etc. already send the .html file with that name.
+
+/projects/:id /:id 302
+/projects/:id/ /:id 302
+/projects/:id/:page /:id/:page 302
+/projects/:id/:page/ /:id/:page 302
+
+/:id/editor /editor 200
+/:id/editor/ /editor 200
+/:id/fullscreen /fullscreen 200
+/:id/fullscreen/ /fullscreen 200
+/:id/embed /embed 200
+/:id/embed/ /embed 200

@@ -14,10 +14,16 @@ const postcssImport = require('postcss-import');
 
 const {APP_NAME, GITHUB_URL} = require('./src/lib/brand');
 
-const root = process.env.ROOT || '';
+// The site is served from the root of its domain by default. Set ROOT to an empty string for a build that
+// uses relative paths and so can be opened from any folder.
+const root = process.env.ROOT ?? '/';
 if (root.length > 0 && !root.endsWith('/')) {
     throw new Error('If ROOT is defined, it must have a trailing slash.');
 }
+
+// wildcard gives the same URLs as turbowarp.org (/123, /123/editor). It needs an absolute ROOT, and a server that
+// knows which page to send for them: static/_redirects in production, historyApiFallback in development.
+const routingStyle = process.env.ROUTING_STYLE || (root ? 'wildcard' : 'filehash');
 
 const htmlWebpackPluginCommon = {
     root: root,
@@ -49,9 +55,9 @@ const base = {
         historyApiFallback: {
             rewrites: [
                 {from: /^\/\d+\/?$/, to: '/index.html'},
-                {from: /^\/\d+\/fullscreen\/?$/, to: '/fullscreen.html'},
-                {from: /^\/\d+\/editor\/?$/, to: '/editor.html'},
-                {from: /^\/\d+\/embed\/?$/, to: '/embed.html'},
+                {from: /^\/(?:\d+\/)?fullscreen\/?$/, to: '/fullscreen.html'},
+                {from: /^\/(?:\d+\/)?editor\/?$/, to: '/editor.html'},
+                {from: /^\/(?:\d+\/)?embed\/?$/, to: '/embed.html'},
                 {from: /^\/addons\/?$/, to: '/addons.html'}
             ]
         }
@@ -233,7 +239,7 @@ module.exports = [
                 'process.env.DEBUG': Boolean(process.env.DEBUG),
                 'process.env.ENABLE_SERVICE_WORKER': JSON.stringify(process.env.ENABLE_SERVICE_WORKER || ''),
                 'process.env.ROOT': JSON.stringify(root),
-                'process.env.ROUTING_STYLE': JSON.stringify(process.env.ROUTING_STYLE || 'filehash'),
+                'process.env.ROUTING_STYLE': JSON.stringify(routingStyle),
                 'process.env.ENABLE_WINDCHIMES': JSON.stringify(process.env.ENABLE_WINDCHIMES || '')
             }),
             new HtmlWebpackPlugin({
