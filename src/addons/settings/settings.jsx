@@ -36,7 +36,7 @@ import TWFancyCheckbox from '../../components/tw-fancy-checkbox/checkbox.jsx';
 import styles from './settings.css';
 import {detectTheme} from '../../lib/themes/themePersistance.js';
 import {applyGuiColors} from '../../lib/themes/guiHelpers.js';
-import {APP_NAME} from '../../lib/brand.js';
+import {APP_NAME, GITHUB_URL} from '../../lib/brand.js';
 import '../../lib/normalize.css';
 
 
@@ -1099,7 +1099,7 @@ class AddonSettingsComponent extends React.Component {
                             />
                         </div>
                         <a
-                            href="https://scratch.mit.edu/users/GarboMuffin/#comments"
+                            href={GITHUB_URL}
                             target="_blank"
                             rel="noreferrer"
                             className={styles.feedbackButtonOuter}

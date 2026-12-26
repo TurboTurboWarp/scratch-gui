@@ -12,7 +12,7 @@ const autoprefixer = require('autoprefixer');
 const postcssVars = require('postcss-simple-vars');
 const postcssImport = require('postcss-import');
 
-const {APP_NAME} = require('./src/lib/brand');
+const {APP_NAME, GITHUB_URL} = require('./src/lib/brand');
 
 const root = process.env.ROOT || '';
 if (root.length > 0 && !root.endsWith('/')) {
@@ -22,7 +22,8 @@ if (root.length > 0 && !root.endsWith('/')) {
 const htmlWebpackPluginCommon = {
     root: root,
     meta: JSON.parse(process.env.EXTRA_META || '{}'),
-    APP_NAME
+    APP_NAME,
+    GITHUB_URL
 };
 
 // When this changes, the path for all JS files will change, bypassing any HTTP caches

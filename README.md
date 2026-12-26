@@ -1,4 +1,4 @@
-scratch-gui modified for use in [TurboWarp](https://turbowarp.org/)
+scratch-gui modified for use in ttw ([TurboTurboWarp](https://github.com/TurboTurboWarp)), based on [TurboWarp](https://turbowarp.org/)
 
 ## Setup
 

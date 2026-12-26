@@ -1,5 +1,6 @@
 import LazyScratchBlocks from './tw-lazy-scratch-blocks';
 import {defaultBlockColors} from './themes';
+import {APP_NAME} from './brand';
 
 const categorySeparator = '<sep gap="36"/>';
 
@@ -745,6 +746,7 @@ const myBlocks = function (isInitialSetup, isStage, targetId, colors) {
     `;
 };
 
+// "is TurboWarp?" is matched by name in scratch-vm and is saved in projects, so it can't be renamed.
 const extraTurboWarpBlocks = `
 <block type="argument_reporter_boolean"><field name="VALUE">is compiled?</field></block>
 <block type="argument_reporter_boolean"><field name="VALUE">is TurboWarp?</field></block>
@@ -802,6 +804,10 @@ const makeToolboxXML = function (isInitialSetup, isStage = true, targetId, categ
     // Always display TurboWarp blocks as the first extension, if it exists,
     // and also add an "is compiled?" block to the top.
     let turbowarpXML = moveCategory('tw');
+    if (turbowarpXML) {
+        // scratch-vm hardcodes the name of this category
+        turbowarpXML = turbowarpXML.replace('<category name="TurboWarp"', `<category name="${xmlEscape(APP_NAME)}"`);
+    }
     if (turbowarpXML && !turbowarpXML.includes(extraTurboWarpBlocks)) {
         turbowarpXML = turbowarpXML.replace('<block', `${extraTurboWarpBlocks}<block`);
     }
