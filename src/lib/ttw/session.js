@@ -149,6 +149,7 @@ class Session {
      * @param {boolean} options.guard True to detect infinite loops
      * @param {(question: string|null) => void} options.onAsk Called when the question to display changes
      * @param {(index: number) => void} options.onCloud Called when a cloud variable was changed by the project
+     * @param {() => number} options.now Current time in milliseconds
      */
     static async load (options) {
         const session = new Session(options);
@@ -164,6 +165,8 @@ class Session {
         });
         session.exact = colors;
         core.rt.ready();
+        // Many steps are never displayed when the framerate is higher than the refresh rate, so don't draw those
+        core.rt.pen_lazy(1);
         core.rt.seed(...crypto.getRandomValues(new Uint32Array(4)));
         session.json = json;
         return session;
@@ -209,11 +212,11 @@ class Session {
     }
 
     _host () {
-        const {audioEngine, sounds, onAsk, onCloud, guard} = this.options;
+        const {audioEngine, sounds, onAsk, onCloud, guard, now} = this.options;
         const renderer = this.screen.renderer;
         return {
             guard: guard ? STUCK_TIME : 0,
-            js_now: () => (this.pausedAt === null ? Date.now() : this.pausedAt) - this.pausedTime,
+            js_now: () => (this.pausedAt === null ? now() : this.pausedAt) - this.pausedTime,
             js_elapsed: start => {
                 if (start) this.stepStarted = performance.now();
                 return performance.now() - this.stepStarted;
@@ -328,14 +331,21 @@ class Session {
         this.screen.setPenQuality(this.core.info.hq, canvas.width / width);
         this.rt.pen_resize(renderer.penW, renderer.penH);
         const pointer = progress === null ? this.rt.draw_list() : this.rt.draw_list_at(progress);
-        return renderer.draw(this.core.f32, pointer, this.rt.draw_count());
+        const drawn = renderer.draw(this.core.f32, pointer, this.rt.draw_count());
+        if (drawn) renderer.mark();
+        return drawn;
+    }
+
+    /** Call before reading the pen layer. */
+    finishPen () {
+        this.rt.pen_show();
     }
 
     setPaused (paused) {
         if (paused && this.pausedAt === null) {
-            this.pausedAt = Date.now();
+            this.pausedAt = this.options.now();
         } else if (!paused && this.pausedAt !== null) {
-            this.pausedTime += Date.now() - this.pausedAt;
+            this.pausedTime += this.options.now() - this.pausedAt;
             this.pausedAt = null;
         }
     }

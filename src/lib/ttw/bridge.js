@@ -1,5 +1,6 @@
 import sb3 from 'scratch-vm/src/serialization/sb3';
 import {KIND, STYLES, readState, readVar, unsupported} from 'ttw/web/host.js';
+import {Pacer} from 'ttw/web/pace.js';
 import log from '../log';
 import {Session, Screen, warmUpEngine} from './session';
 
@@ -123,6 +124,19 @@ class Bridge {
         this.screen = null;
         this.mirror = null;
         this.original = {};
+        /** Decides when to step and draw while there is a session, in sync with the display. */
+        this.pacer = new Pacer({
+            step: () => this.runtime._step(),
+            draw: progress => {
+                this.progress = progress;
+                try {
+                    this.vm.renderer.draw();
+                } finally {
+                    this.progress = null;
+                }
+            },
+            behind: () => (this.screen ? this.screen.renderer.behind() : 0)
+        });
         this._install();
         warmUpEngine();
     }
@@ -142,7 +156,6 @@ class Bridge {
         replace(runtime, 'greenFlag', () => this.greenFlag());
         replace(runtime, 'stopAll', () => this.stopAll());
         replace(runtime, '_step', () => this.step());
-        replace(runtime, '_renderInterpolatedPositions', () => this._drawInterpolated());
         replace(runtime, 'startHats', (...args) => (
             // ttw starts its own hats
             this.session ? [] : this.original.startHats(...args)
@@ -159,6 +172,24 @@ class Bridge {
             this.pull();
             return this.original.toJSON(...args);
         });
+
+        const {frameLoop} = runtime;
+        const startLoop = frameLoop.start.bind(frameLoop);
+        const stopLoop = frameLoop.stop.bind(frameLoop);
+        frameLoop.start = () => {
+            if (!this.session) {
+                startLoop();
+                return;
+            }
+            const {framerate, interpolation} = frameLoop;
+            frameLoop.running = true;
+            runtime.currentStepTime = 1000 / (framerate || 60);
+            this.pacer.start(framerate, {smooth: interpolation, clock: this.session.core.info.clock});
+        };
+        frameLoop.stop = () => {
+            this.pacer.stop();
+            stopLoop();
+        };
 
         const {keyboard, mouse} = runtime.ioDevices;
         const keyboardPostData = keyboard.postData.bind(keyboard);
@@ -325,6 +356,7 @@ class Bridge {
             screen: this._getScreen(),
             audioEngine: runtime.audioEngine,
             guard: runtime.compilerOptions.warpTimer,
+            now: () => this.pacer.now(),
             onAsk: question => runtime.emit('QUESTION', question),
             onCloud: index => {
                 const variable = session.variables[index];
@@ -517,6 +549,7 @@ class Bridge {
         }
         this.pull();
         screen.canvas.style.display = 'block';
+        this.runtime.frameLoop._restart();
     }
 
     /**
@@ -534,9 +567,11 @@ class Bridge {
             this.pull();
             const rows = readState(session.core, true);
             const bubbles = rows.map(row => session.core.text(session.rt.bubble_text(row.ptr)));
+            session.finishPen();
             this._writePenSkin();
             this._detachVariables(session);
             this.session = null;
+            runtime.frameLoop._restart();
             this.dirty = true;
             this.screen.canvas.style.display = 'none';
             session.dispose();
@@ -599,6 +634,7 @@ class Bridge {
         if (!this.session) return;
         const session = this.session;
         this.session = null;
+        this.runtime.frameLoop._restart();
         session.dispose();
         this.screen.canvas.style.display = 'none';
         if (session.question !== null) this.runtime.emit('QUESTION', null);
@@ -678,10 +714,6 @@ class Bridge {
         runtime.emit('AFTER_EXECUTE');
         runtime._updateGlows();
         runtime._emitProjectRunStatus(running);
-
-        // When interpolating, _drawInterpolated() is called by requestAnimationFrame
-        if (!document.hidden && !runtime.frameLoop._interpolationAnimation) this.vm.renderer.draw();
-        if (runtime.interpolationEnabled) runtime._lastStepTime = Date.now();
 
         if (runtime._refreshTargets) {
             runtime.emit('TARGETS_UPDATE', false);
@@ -860,17 +892,6 @@ class Bridge {
     }
 
     // ---- Rendering ----
-
-    _drawInterpolated () {
-        if (!this.session) {
-            this.original._renderInterpolatedPositions();
-            return;
-        }
-        const {_lastStepTime, currentStepTime} = this.runtime;
-        this.progress = Math.min(1, Math.max(0, (Date.now() - _lastStepTime) / currentStepTime)) || 0;
-        this.vm.renderer.draw();
-        this.progress = null;
-    }
 
     _resizeCanvas () {
         const {renderer} = this.vm;
